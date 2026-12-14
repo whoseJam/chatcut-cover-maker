@@ -205,7 +205,11 @@ export class CoverMaker extends TypertRemoteService {
   }
   @Remote async design(reply: string): Promise<string> {
     const result = z
-      .object({ choice: z.number().int().min(1).max(5).default(1), layers: layers.min(1) })
+      .object({
+        ratio: legacyControls.shape.ratio,
+        choice: z.number().int().min(1).max(5).default(1),
+        layers: layers.min(1),
+      })
       .safeParse(parseReply(reply));
     if (!result.success)
       throw Error(
@@ -215,6 +219,7 @@ export class CoverMaker extends TypertRemoteService {
           result.error.issues[0].message,
       );
     return JSON.stringify({
+      ratio: result.data.ratio,
       choice: result.data.choice,
       layers: result.data.layers,
       edits: [],

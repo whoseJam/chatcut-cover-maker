@@ -22,6 +22,10 @@ export const styles = `
 .cm-info { gap:14px; }
 .cm-size { font-variant-numeric:tabular-nums; white-space:nowrap; gap:4px; }
 .cm-size .cm-rule { height:10px; }
+.cm-size select { cursor:pointer; font:inherit; color:inherit; background:transparent; border:0; border-radius:4px; padding:4px 2px; }
+.cm-size select:hover { background:var(--surface-tint); }
+.cm-size select:focus-visible { outline:2px solid var(--primary); }
+.cm-size select:disabled { opacity:.5; cursor:default; }
 .cm-depth {gap:6px;cursor:pointer;padding:0 5px;white-space:nowrap;}
 .cm-stage {
   flex:1; min-height:120px; display:grid; place-items:center; container-type:size;
@@ -47,7 +51,8 @@ export const styles = `
 .cm-reference button svg{height:10px;width:10px;}
 @container studio (max-width:465px){.cm-prompt:has(.cm-reference){flex-wrap:wrap}.cm-prompt:has(.cm-reference) input[data-slot=input]{order:3;flex-basis:100%}.cm-prompt button[type=submit]{margin-left:auto}}
 @container studio (max-width:580px) {
-  .cm-info:has(.cm-depth) .cm-size { display:none; }
+  .cm-info:has(.cm-depth) .cm-size :is(.cm-rule,.cm-dimensions) { display:none; }
+  .cm-info { gap:4px; }
 }
 @container studio (max-width:465px) {
   .cm-toolbar { padding-inline:5px; }
@@ -55,8 +60,8 @@ export const styles = `
   .cm-rule { margin-inline:3px; }
   .cm-prompt { margin:7px; }
 }
-@container studio (max-width:390px) {
-  .cm-label, .cm-tools:last-child .cm-rule, .cm-size { display:none; }
+@container studio (max-width:450px) {
+  .cm-label, .cm-tools:last-child .cm-rule, .cm-size :is(.cm-rule,.cm-dimensions) { display:none; }
   .cm-toolbar { grid-template-columns:auto 1fr auto; }
   .cm-info { justify-content:center; }
   .cm-depth { font-size:11px; padding:0; gap:4px; }
@@ -64,12 +69,12 @@ export const styles = `
   .cm-prompt { padding-left:6px; }
   .cm-prompt input[data-slot=input] { font-size:12px; }
 }
-@container studio (max-width:305px) {
+@container studio (max-width:355px) {
   .cm-toolbar button:not([role="checkbox"]) { width:24px; padding-inline:0; }
   .cm-depth { gap:2px; }
   .cm-rule { display:none; }
 }
-@container studio (max-width:255px) {
+@container studio (max-width:310px) {
   .cm-toolbar { overflow-x:auto; }
 }
 `;

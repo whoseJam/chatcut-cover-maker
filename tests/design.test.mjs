@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildModel, readDesign, timelineId, togglePortrait } from "../src/model.ts";
+import { buildModel, coverText, readDesign, reframe, timelineId, togglePortrait } from "../src/model.ts";
 import { brief, parseReply } from "../src/design.ts";
 import { waitForDesign, designWithAgent } from "../src/agent.ts";
 const photo = { id: "photo", type: "image", width: 608, height: 1080, path: "/project/frame.png" };
@@ -126,4 +126,39 @@ test("style references stay separate from candidate cover frames", () => {
   const data = JSON.parse(prompt.split("\n")[1]);
   assert.deepEqual(data.images, [photo.path]);
   assert.deepEqual(data.styleReferences, refs);
+});
+
+test("reframe a manually edited landscape cover without stretching text or changing the original", () => {
+  const initial = { background: photo, ratio: "16:9", design };
+  const build = (draft) => buildModel({ projectId: "p" }, "Layers.tsx", draft);
+  const wide = build(initial);
+  const timeline = wide.timelines[timelineId];
+  const title = timeline.items[timeline.videoTracks[1].items[0]];
+  title.propertyOverrides.title = "保留文案";
+  title.attributeOverrides = {
+    sourceVersion: "one",
+    targets: { heading: { transform: { translate: [192, 54], rotation: 5 } } },
+  };
+  const edited = { ...initial, design: readDesign(wide, design) };
+  assert.equal(reframe(edited, "16:9"), edited);
+  const portrait = reframe(edited, "9:16");
+  const next = build(portrait).timelines[timelineId];
+  assert.deepEqual([next.compositionWidth, next.compositionHeight], [1080, 1920]);
+  const [back, text, cut] = next.videoTracks.map((track) => next.items[track.items[0]]);
+  assert.deepEqual(back.transform, cut.transform);
+  assert.equal(text.propertyOverrides.title, "保留文案");
+  const delta = (item) => item.attributeOverrides.targets.heading.transform.translate;
+  assert.deepEqual(delta(text), [108, 96]);
+  assert.deepEqual(delta(title), [192, 54]);
+  const natural = render({ ...design, layers: [{ ...layer, text: "保留文案" }] });
+  const expected = natural.timelines[timelineId].items[text.id].transform;
+  assert.equal(text.transform.height, expected.height);
+  assert.equal(text.transform.width, expected.width);
+  const square = build(reframe(portrait, "1:1")).timelines[timelineId];
+  assert.deepEqual([square.compositionWidth, square.compositionHeight], [1080, 1080]);
+  const prompt = brief([photo], "16:9", "选豆", "改成竖屏", [], coverText(edited));
+  const context = JSON.parse(prompt.split("\n")[1]);
+  assert.equal(context.currentRatio, "16:9");
+  assert.equal(context.currentText[0], "保留文案");
+  assert.match(prompt, /9:16/);
 });
