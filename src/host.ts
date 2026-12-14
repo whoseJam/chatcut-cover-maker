@@ -14,6 +14,7 @@ import {
   type Setup,
   type Base,
 } from "./model";
+import { maxEncodedLength } from "./references";
 import { template } from "./legacy";
 import { typography, parseReply } from "./design";
 
@@ -186,6 +187,21 @@ export class CoverMaker extends TypertRemoteService {
       revision: raw ? hash(raw) : "",
       draft,
     } satisfies Setup);
+  }
+  @Remote async reference(encoded: string): Promise<string> {
+    const prefix = "data:image/jpeg;base64,";
+    if (encoded.length > maxEncodedLength || !encoded.startsWith(prefix))
+      throw Error("参考图格式或大小有误");
+    const bytes = Buffer.from(encoded.slice(prefix.length), "base64");
+    if (
+      bytes.length < 4 ||
+      bytes.readUInt16BE(0) !== 0xffd8 ||
+      bytes.readUInt16BE(bytes.length - 2) !== 0xffd9
+    )
+      throw Error("参考图数据不完整");
+    const path = join(this.root, "reference-" + hash(bytes) + ".jpg");
+    await writeFile(path, bytes);
+    return path;
   }
   @Remote async design(reply: string): Promise<string> {
     const result = z

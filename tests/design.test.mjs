@@ -119,3 +119,11 @@ test("stopping cancels only the session created for this design", async () => {
   await assert.rejects(designWithAgent(sessions, "brief", c.signal), /已停止/);
   assert(cancelled);
 });
+
+test("style references stay separate from candidate cover frames", () => {
+  const refs = ["/project/reference.jpg"];
+  const prompt = brief([photo], "9:16", "选豆", "留白", refs);
+  const data = JSON.parse(prompt.split("\n")[1]);
+  assert.deepEqual(data.images, [photo.path]);
+  assert.deepEqual(data.styleReferences, refs);
+});

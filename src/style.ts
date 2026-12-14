@@ -1,14 +1,45 @@
-import type React from "react";
 export const styles = `
-.cm-studio {display:flex;flex-direction:column;gap:12px;flex:1;min-height:340px;min-width:0}
-.cm-stage,.cm-empty {display:grid;place-items:center;overflow:hidden;flex:1;background:var(--surface-base);border-radius:6px;border:1px solid var(--divider)}
-.cm-stage {container-type:size;grid-template-columns:minmax(0,1fr);min-height:180px}
-.cm-empty {align-content:center;gap:16px}
+.cm-studio {
+  container: studio / inline-size;
+  display:flex; flex-direction:column; width:100%; height:100%; min-width:0;
+  color:var(--foreground); background:var(--background); font-size:12px;
+  overflow:auto;
+}
+.cm-toolbar, .cm-tools, .cm-prompt, .cm-depth { display:flex; align-items:center; }
+.cm-toolbar { gap:8px; padding:5px 10px; flex:none; justify-content:space-between; }
+.cm-tools { gap:2px; }
+.cm-toolbar button { gap:5px; }
+.cm-toolbar button svg { width:15px; height:15px; }
+.cm-toolbar button[data-dirty=true] {color:var(--primary);position:relative;}
+.cm-toolbar button[data-dirty=true]::after {content:"";position:absolute;right:2px;top:2px;background:currentColor;border-radius:50%;width:5px;height:5px}
+.cm-toolbar button:focus-visible, .cm-prompt button:focus-visible {outline:2px solid var(--primary);outline-offset:-1px;}
+.cm-rule { width:1px; height:14px; background:var(--divider); margin:0 5px; }
+.cm-size {font-variant-numeric:tabular-nums; color:var(--text-tertiary);white-space:nowrap;padding:0 5px;}
+.cm-depth {gap:6px;cursor:pointer;padding:0 5px;white-space:nowrap;}
+.cm-stage {
+  flex:1; min-height:120px; display:grid; place-items:center; container-type:size;
+  grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr);
+  background:var(--surface-base); overflow:hidden; position:relative;
+  border-block:1px solid var(--divider);
+}
+.cm-art { position:relative; width:100%; touch-action:none; box-shadow:0 0 0 1px var(--divider),0 2px 8px #0000000a; }
+.cm-empty {display:grid;justify-items:center;text-align:center;gap:12px;padding:12px;color:var(--text-secondary);}
+.cm-empty strong {font-size:14px;font-weight:500;color:var(--foreground);}
+.cm-note {position:absolute;bottom:8px;left:50%;transform:translateX(-50%);max-width:92%;max-height:70%;overflow:auto;background:var(--surface-overlay,var(--background));color:var(--foreground);border:1px solid var(--divider);border-radius:6px;padding:5px 10px;box-shadow:0 2px 8px #0001;overflow-wrap:anywhere;}
+.cm-note[data-error=true]{color:var(--destructive);}
+.cm-prompt {flex:none;gap:6px;margin:10px 12px;padding:5px 5px 5px 7px;border-radius:10px;border:1px solid var(--border);color:var(--text-secondary);}
+.cm-prompt:focus-within {border-color:var(--text-tertiary);}
+
+.cm-prompt input[data-slot=input] {flex:1;height:28px;padding:0 2px;background:transparent;border:0;color:var(--foreground);font-size:13px;box-shadow:none;}
+.cm-prompt button[type=submit] {color:var(--foreground);background:var(--surface-base);}
+.cm-prompt button[type=submit]:hover {background:var(--surface-default);}
+.cm-prompt button[type=submit][data-primary=true]{background:var(--primary);color:var(--primary-foreground);}
+.cm-reference{position:relative;flex:none;}
+.cm-reference img{display:block;width:32px;height:28px;border-radius:4px;object-fit:cover;box-shadow:0 0 0 1px var(--divider)}
+.cm-reference button{position:absolute;top:-5px;right:-4px;display:grid;place-items:center;width:15px;height:15px;background:var(--foreground);color:var(--background);border:1px solid var(--background);border-radius:50%;cursor:pointer}
+.cm-reference button svg{height:10px;width:10px;}
+@container studio (max-width:465px){.cm-prompt:has(.cm-reference){flex-wrap:wrap}.cm-prompt:has(.cm-reference) input[data-slot=input]{order:3;flex-basis:100%}.cm-prompt button[type=submit]{margin-left:auto}}
+@container studio (max-width:660px){.cm-size{display:none}.cm-toolbar{padding-inline:6px;gap:4px}.cm-tools{gap:0}}
+@container studio (max-width:540px){.cm-label{display:none}.cm-toolbar button{padding-inline:6px}.cm-rule{margin-inline:2px}.cm-prompt{margin:7px;}}
+@container studio (max-width:375px){.cm-toolbar{flex-wrap:wrap}.cm-depth{font-size:11px}.cm-prompt>svg{display:none}.cm-prompt{padding-left:6px}.cm-prompt input[data-slot=input]{font-size:12px}}
 `;
-export const row: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 6,
-  flexWrap: "wrap",
-};
-export const dim: React.CSSProperties = { fontSize: 12, color: "var(--text-secondary)" };

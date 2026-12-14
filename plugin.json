@@ -1,7 +1,7 @@
 {
   "id": "whosejam.cover-maker",
   "name": "封面制作",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "工作区 → 封面制作。输入设计要求后点「AI 选帧并设计」，或先「取当前帧」。AI 会新建项目会话，根据画面和内容排版。「标题置于人像后」用原生人像蒙版遮挡文字。双击改字、拖动排版，保存草稿或导出 PNG。",
   "engines": { "chatcut-plugin": "^0.1.0" },
   "entries": { "host": "src/host.ts", "client": "src/client.tsx" }
