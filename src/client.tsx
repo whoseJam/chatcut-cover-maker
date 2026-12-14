@@ -2,6 +2,8 @@ import "@chatcut/plugin/remote";
 import type { PluginClientContext } from "@chatcut/plugin";
 import React, { useEffect, useMemo, useReducer, useState, useRef } from "react";
 import { prepareReference, referenceLimit, referenceTypes } from "./references";
+import { Inspector } from "./inspector";
+import { withStyle, type Selection } from "./element-style";
 import { Icon } from "./icon";
 import { brief, type Design } from "./design";
 import { designWithAgent } from "./agent";
@@ -19,6 +21,7 @@ import {
   readEdit,
   sizes,
   type Draft,
+  type Model,
   type Setup,
   type Photo,
 } from "./model";
@@ -77,6 +80,19 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
     past: [],
     future: [],
   });
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  // Docking the inspector changes canvas coordinates. Finish the pointer gesture first.
+  const pressing = useRef(false);
+  const pending = useRef<Selection | null | undefined>(undefined);
+  function release() {
+    pressing.current = false;
+    if (pending.current !== undefined) {
+      setSelection(pending.current);
+      if (pending.current) setCollapsed(false);
+    }
+    pending.current = undefined;
+  }
   const [direction, setDirection] = useState("");
   const [references, setReferences] = useState<string[]>([]);
   const [preparing, setPreparing] = useState(false);
@@ -103,6 +119,8 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
     [setup, draft],
   );
   const [w, h] = sizes[ratio];
+  const timeline = model.timelines[model.state.timelineId];
+  const selected = selection && timeline.items[selection.itemId];
 
   const raw = JSON.stringify(draft);
   const dirty = raw !== saved.raw;
@@ -121,8 +139,14 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
     redo,
   });
 
-  function change(patch: Partial<Draft>) {
-    dispatch({ type: "edit", value: { ...draft, ...patch } });
+  function updateModel(next: Model, group?: string) {
+    change(
+      draft.design ? { design: readDesign(next, draft.design) } : { edit: readEdit(next) },
+      group,
+    );
+  }
+  function change(patch: Partial<Draft>, group?: string) {
+    dispatch({ type: "edit", value: { ...draft, ...patch }, group });
     setMessage("");
   }
   async function run(label: string, work: () => Promise<string>) {
@@ -197,12 +221,17 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
           controller.signal,
         );
         controller.signal.throwIfAborted();
-        const { choice, ratio: nextRatio, ...design }: Design & { choice: number; ratio: Ratio } = JSON.parse(
+        const {
+          choice,
+          ratio: nextRatio,
+          ...design
+        }: Design & { choice: number; ratio: Ratio } = JSON.parse(
           await unwrap(coverMaker.design(reply)),
         );
         controller.signal.throwIfAborted();
         const background = photos[choice - 1];
         if (!background) throw Error("AI 选择的画面不存在，请重新设计");
+        setSelection(null);
         change({ ratio: nextRatio, design, background, edit: undefined, layout: undefined });
         return "已生成 " + design.layers.length + " 个文字图层，可直接双击编辑";
       } finally {
@@ -296,11 +325,15 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
                 onChange={(event) => change(reframe(draft, event.currentTarget.value as Ratio))}
               >
                 {Object.keys(sizes).map((value) => (
-                  <option key={value} value={value}>{value}</option>
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
                 ))}
               </select>
               <span className="cm-rule" />
-              <span className="cm-dimensions">{w} × {h}</span>
+              <span className="cm-dimensions">
+                {w} × {h}
+              </span>
             </span>
             {design && hasWords && (
               <label className="cm-depth" title="拖动标题与人物轮廓重叠，查看遮挡">
@@ -341,44 +374,90 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
           </div>
         </div>
       )}
-      <div className="cm-stage">
-        {photo ? (
-          <div
-            className="cm-art"
-            style={{
-              aspectRatio: w / h,
-              maxWidth: "calc(100cqh * " + w / h + ")",
-              pointerEvents: busy ? "none" : "auto",
-            }}
-          >
-            <Player
-              model={model}
-              editable={{ mode: "element" }}
-              onChange={(next) =>
-                change(design ? { design: readDesign(next, design) } : { edit: readEdit(next) })
-              }
-            />
-          </div>
-        ) : (
-          <div className="cm-empty">
-            <strong>从时间线选一帧</strong>
-            <span>移动播放头指定画面，或让 AI 选帧并设计</span>
-            <Button variant="outline" size="sm" disabled={!!busy} onClick={takeFrame}>
-              <Icon name="frame" />
-              取当前帧
-            </Button>
-          </div>
-        )}
-        {(busy || message) && (
-          <div className="cm-note" role="status" data-error={failed}>
-            {busy || message}
-            {failed && !busy && (
-              <Button variant="ghost" size="dense" onClick={() => setMessage("")}>
-                关闭
+      <div className="cm-workspace">
+        <div
+          className="cm-stage"
+          onPointerDownCapture={() => {
+            pressing.current = true;
+          }}
+          onPointerUpCapture={release}
+          onPointerCancelCapture={release}
+          onLostPointerCapture={release}
+        >
+          {photo ? (
+            <div
+              className="cm-art"
+              style={{
+                aspectRatio: w / h,
+                maxWidth: "calc(100cqh * " + w / h + ")",
+                pointerEvents: busy ? "none" : "auto",
+              }}
+            >
+              <Player
+                model={model}
+                editable={{ mode: "element" }}
+                onChange={updateModel}
+                onSelectionChange={(next) => {
+                  if (pressing.current) pending.current = next;
+                  else {
+                    setSelection(next);
+                    if (next) setCollapsed(false);
+                  }
+                }}
+              />
+            </div>
+          ) : (
+            <div className="cm-empty">
+              <strong>从时间线选一帧</strong>
+              <span>移动播放头指定画面，或让 AI 选帧并设计</span>
+              <Button variant="outline" size="sm" disabled={!!busy} onClick={takeFrame}>
+                <Icon name="frame" />
+                取当前帧
               </Button>
-            )}
-          </div>
-        )}
+            </div>
+          )}
+          {(busy || message) && (
+            <div className="cm-note" role="status" data-error={failed}>
+              {busy || message}
+              {failed && !busy && (
+                <Button variant="ghost" size="dense" onClick={() => setMessage("")}>
+                  关闭
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+        {selected?.type === "motion-graphic" &&
+          selection &&
+          (selection.elementKind === "html-text" || selection.elementKind === "svg-text") &&
+          (collapsed ? (
+            <Button
+              className="cm-reopen"
+              variant="outline"
+              size="dense"
+              onClick={() => setCollapsed(false)}
+            >
+              文字属性
+            </Button>
+          ) : (
+            <Inspector
+              key={selection.itemId + selection.address}
+              selection={selection}
+              item={selected}
+              disabled={!!busy}
+              close={() => setCollapsed(true)}
+              end={() => dispatch({ type: "end" })}
+              update={(patch, group) => {
+                const item = withStyle(selected, selection, patch);
+                if (item === selected) return;
+                const next = { ...timeline, items: { ...timeline.items, [item.id]: item } };
+                updateModel(
+                  { ...model, timelines: { ...model.timelines, [timeline.id]: next } },
+                  group && JSON.stringify([item.id, selection.address, group]),
+                );
+              }}
+            />
+          ))}
       </div>
       <form
         className="cm-prompt"
