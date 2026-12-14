@@ -8,14 +8,14 @@ import { z } from "zod";
 import {
   buildModel,
   cleanFrameModel,
-  initialEdit,
   layouts,
   type Draft,
   type Photo,
   type Setup,
   type Base,
 } from "./model";
-import { template } from "./template";
+import { template } from "./legacy";
+import { typography, parseReply } from "./design";
 
 export const inject = ["project", "export", "assets", "capture", "typert"];
 type Services = Required<
@@ -23,7 +23,7 @@ type Services = Required<
 >;
 const writes = new Set<string>();
 const hash = (source: string | Uint8Array) => createHash("sha256").update(source).digest("hex");
-const controls = z.object({
+const legacyControls = z.object({
   ratio: z.enum(["16:9", "9:16", "1:1"]),
   layout: z.enum(layouts),
   background: z.object({ id: z.string().regex(/^[a-f0-9]{64}$/) }).nullable(),
@@ -52,17 +52,60 @@ const controls = z.object({
     }),
   }),
 });
+const color = z.string().regex(/^#[a-f0-9]{6}$/i);
+const percent = z.number().min(0).max(100);
+const layers = z
+  .array(
+    z
+      .object({
+        text: z.string().trim().min(1).max(80),
+        x: percent,
+        y: percent,
+        width: percent.min(5),
+        size: z.number().min(2).max(40),
+        color,
+        weight: z.number().min(300).max(900).multipleOf(100),
+        font: z.enum(["sans", "serif", "mono"]),
+        align: z.enum(["left", "center", "right"]),
+        behind: z.boolean(),
+        angle: z.number().min(-30).max(30),
+        tracking: z.number().min(-0.1).max(0.5),
+        shadow: z.boolean(),
+        fill: z.union([color, z.literal("transparent")]),
+      })
+      .refine((l) => l.x + l.width <= 100.01 && l.y < 100),
+  )
+  .max(6);
+const controls = z.union([
+  legacyControls.pick({ ratio: true, background: true }).extend({
+    design: z.object({
+      layers,
+      depth: z.boolean(),
+      edits: z
+        .array(
+          legacyControls.shape.edit
+            .extend({ propertyOverrides: z.object({ title: z.string() }) })
+            .nullable(),
+        )
+        .max(6),
+    }),
+  }),
+  legacyControls,
+]);
+
 export class CoverMaker extends TypertRemoteService {
   private readonly host: Services;
   private readonly root: string;
   private readonly source: string;
+  private readonly legacy: string;
   private readonly file: string;
 
   constructor(ctx: Context) {
     super(ctx, "coverMaker");
     this.host = ctx as PluginHostContext & Services;
     this.root = join(this.host.projectPath, "workspace", "whosejam.cover-maker");
-    this.source = join(this.root, "Cover-" + hash(template).slice(0, 16) + ".tsx");
+    this.source = join(this.root, "Layers-" + hash(typography).slice(0, 16) + ".tsx");
+    this.legacy = join(this.root, "Cover-" + hash(template).slice(0, 16) + ".tsx");
     this.file = join(this.root, "draft.json");
   }
   private async settings() {
@@ -77,6 +120,7 @@ export class CoverMaker extends TypertRemoteService {
     if (hash(data) !== id) throw Error("封面底图已损坏");
     return {
       id,
+      contentSha256: id,
       projectId: base.projectId,
       name: "封面底图",
       type: "image",
@@ -93,7 +137,7 @@ export class CoverMaker extends TypertRemoteService {
   private async decode(raw: string, base: Base) {
     const data = controls.parse(JSON.parse(raw));
     const background = data.background ? await this.photo(data.background.id, base) : null;
-    const draft: Draft = { ...data, background, edit: data.edit as Draft["edit"] };
+    const draft = { ...data, background } as Draft;
     return { draft, data };
   }
   private async read() {
@@ -107,15 +151,21 @@ export class CoverMaker extends TypertRemoteService {
   @Remote async open(): Promise<string> {
     const { base, project } = await this.settings();
     await mkdir(this.root, { recursive: true });
-    // Restore our own executable template if the project was moved or edited.
-    const tmp = this.source + "." + randomUUID();
-    try {
-      await writeFile(tmp, template);
-      await rename(tmp, this.source);
-    } finally {
-      await rm(tmp, { force: true });
-    }
     const raw = await this.read();
+    const restored = raw ? (await this.decode(raw, base)).draft : null;
+    // Keep legacy source available only when restoring an existing 1.x draft.
+    for (const [path, code] of [
+      [this.source, typography],
+      ...(restored && !restored.design ? [[this.legacy, template]] : []),
+    ]) {
+      const tmp = path + "." + randomUUID();
+      try {
+        await writeFile(tmp, code);
+        await rename(tmp, path);
+      } finally {
+        await rm(tmp, { force: true });
+      }
+    }
     const timeline = project.timelines[project.state.timelineId];
     const ratio =
       timeline && timeline.compositionHeight === timeline.compositionWidth
@@ -123,33 +173,46 @@ export class CoverMaker extends TypertRemoteService {
         : timeline?.compositionHeight > timeline?.compositionWidth
           ? "9:16"
           : "16:9";
-    const draft: Draft = raw
-      ? (await this.decode(raw, base)).draft
-      : {
-          background: null,
-          ratio,
-          layout: "大字",
-          edit: initialEdit(ratio, {
-            tag: "VIDEO  /  01",
-            title: Array.from(project.name).slice(0, 10).join("") || "主标题",
-            subtitle: "",
-          }),
-        };
+    const draft: Draft = restored ?? {
+      background: null,
+      ratio,
+      design: { layers: [], edits: [], depth: false },
+    };
     return JSON.stringify({
       base,
       source: this.source,
+      legacy: this.legacy,
+      projectName: project.name,
       revision: raw ? hash(raw) : "",
       draft,
     } satisfies Setup);
   }
-  @Remote async frame(frame: number, preview: boolean, clean: boolean): Promise<string> {
+  @Remote async design(reply: string): Promise<string> {
+    const result = z
+      .object({ choice: z.number().int().min(1).max(5).default(1), layers: layers.min(1) })
+      .safeParse(parseReply(reply));
+    if (!result.success)
+      throw Error(
+        "排版不符合画布要求：" +
+          result.error.issues[0].path.join(".") +
+          " " +
+          result.error.issues[0].message,
+      );
+    return JSON.stringify({
+      choice: result.data.choice,
+      layers: result.data.layers,
+      edits: [],
+      depth: result.data.layers.some((l) => l.behind),
+    });
+  }
+  @Remote async frame(frame: number): Promise<string> {
     const { base, project } = await this.settings();
     const [image] = await this.host.capture.readFrames({
-      model: clean ? cleanFrameModel(project) : project,
+      model: cleanFrameModel(project),
       frames: [frame],
     });
     if (!image) throw Error("没有读到画面，请调整播放头后重试");
-    if (preview) return "data:image/png;base64," + Buffer.from(image.data).toString("base64");
+
     const id = hash(image.data);
     await writeFile(join(this.root, id + ".png"), image.data);
     return JSON.stringify(await this.photo(id, base));
@@ -176,10 +239,12 @@ export class CoverMaker extends TypertRemoteService {
   @Remote async render(raw: string, addToLibrary: boolean): Promise<string> {
     const { base } = await this.settings();
     const { data, draft } = await this.decode(raw, base);
-    const model = buildModel(base, this.source, draft);
+    const model = buildModel(base, draft.design ? this.source : this.legacy, draft);
     const outputPath = join(
       this.root,
-      "cover-" + hash(JSON.stringify(data) + template).slice(0, 20) + ".png",
+      "cover-" +
+        hash(JSON.stringify(data) + (draft.design ? typography : template)).slice(0, 20) +
+        ".png",
     );
     const task = await this.host.export.image({ model, frame: 0, outputPath });
     const result = await task.wait();
