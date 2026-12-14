@@ -1,0 +1,8 @@
+{
+  "id": "whosejam.cover-maker",
+  "name": "封面制作",
+  "version": "1.0.0",
+  "description": "从时间线选帧，直接在画面上编排文字。独立保存封面，导出 PNG 或加入素材库。",
+  "engines": { "chatcut-plugin": "^0.1.0" },
+  "entries": { "host": "src/host.ts", "client": "src/client.tsx" }
+}
