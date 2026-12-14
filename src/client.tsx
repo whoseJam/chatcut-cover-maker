@@ -273,7 +273,7 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
             </Button>
             <span className="cm-rule" />
             <Button
-              size="compact"
+              size="icon-md"
               variant="ghost"
               title="换成当前帧"
               aria-label="换成当前帧"
@@ -281,10 +281,11 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
               onClick={takeFrame}
             >
               <Icon name="frame" />
-              <span className="cm-label">换成当前帧</span>
             </Button>
+          </div>
+          <div className="cm-info">
             <span className="cm-size">
-              {w} × {h}
+              {ratio}<span className="cm-rule" />{w} × {h}
             </span>
             {design && hasWords && (
               <label className="cm-depth" title="拖动标题与人物轮廓重叠，查看遮挡">
@@ -301,7 +302,7 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
           </div>
           <div className="cm-tools">
             <Button
-              size="compact"
+              size="icon-md"
               variant="ghost"
               aria-label="加入素材库"
               title="加入素材库"
@@ -309,10 +310,11 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
               onClick={() => publish(true)}
             >
               <Icon name="library" />
-              <span className="cm-label">加入素材库</span>
             </Button>
+            <span className="cm-rule" />
             <Button
-              size="compact"
+              className="cm-export"
+              size="dense"
               title="导出 PNG"
               aria-label="导出 PNG"
               disabled={!!busy}
