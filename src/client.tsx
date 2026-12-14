@@ -1,12 +1,13 @@
 import "@chatcut/plugin/remote";
 import type { PluginClientContext } from "@chatcut/plugin";
 import React, { useEffect, useMemo, useReducer, useState, useRef } from "react";
-import { WorkspacePage } from "@chatcut/ui/workspace-page";
+import { prepareReference, referenceLimit, referenceTypes } from "./references";
+import { Icon } from "./icon";
 import { brief, type Design } from "./design";
 import { designWithAgent } from "./agent";
 import { Checkbox } from "@chatcut/ui/checkbox";
 import { Input } from "@chatcut/ui/input";
-import { styles, dim, row } from "./style";
+import { styles } from "./style";
 import { Button } from "@chatcut/ui/button";
 import {
   buildModel,
@@ -57,7 +58,9 @@ function Panel({ services }: { services: Services }) {
   return setup ? (
     <Editor services={services} setup={setup} />
   ) : (
-    <WorkspacePage title="封面制作">{error || "正在打开草稿…"}</WorkspacePage>
+    <div role="status" style={{ padding: 12 }}>
+      {error || "正在打开草稿…"}
+    </div>
   );
 }
 function Editor({ services, setup }: { services: Services; setup: Setup }) {
@@ -72,10 +75,19 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
     future: [],
   });
   const [direction, setDirection] = useState("");
+  const [references, setReferences] = useState<string[]>([]);
+  const [preparing, setPreparing] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const job = useRef<AbortController | null>(null);
   useEffect(() => () => job.current?.abort(), []);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!message || failed) return;
+    const timer = setTimeout(() => setMessage(""), 3200);
+    return () => clearTimeout(timer);
+  }, [message, failed]);
   const [saved, setSaved] = useState({
     raw: JSON.stringify(setup.draft),
     revision: setup.revision,
@@ -114,10 +126,12 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
     if (busy) return;
 
     setBusy(label);
+    setFailed(false);
     setMessage("");
     try {
       setMessage(await work());
     } catch (e) {
+      setFailed(true);
       setMessage(errorText(e));
     } finally {
       setBusy("");
@@ -134,6 +148,22 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
       change({ background });
       return "已取第 " + (frame + 1) + " 帧";
     });
+  }
+  async function attach(files: File[]) {
+    if (busy || preparing || !files.length) return;
+    setPreparing(true);
+    try {
+      if (references.length + files.length > referenceLimit) throw Error("最多可添加 3 张参考图");
+      const images = await Promise.all(files.map(prepareReference));
+      setReferences((previous) => [...new Set([...previous, ...images])]);
+      setMessage("");
+      setFailed(false);
+    } catch (e) {
+      setFailed(true);
+      setMessage(errorText(e));
+    } finally {
+      setPreparing(false);
+    }
   }
   function createDesign() {
     void run("AI 正在看图和排版…", async () => {
@@ -152,9 +182,15 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
           controller.signal.throwIfAborted();
           setBusy("AI 正在选帧和排版…");
         }
+        const styleReferences: string[] = [];
+        for (const image of references) {
+          controller.signal.throwIfAborted();
+          styleReferences.push(await unwrap(coverMaker.reference(image)));
+        }
+        controller.signal.throwIfAborted();
         const reply = await designWithAgent(
           services.sessions,
-          brief(photos, ratio, setup.projectName, direction),
+          brief(photos, ratio, setup.projectName, direction, styleReferences),
           controller.signal,
         );
         controller.signal.throwIfAborted();
@@ -189,155 +225,234 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
   const photo = draft.background;
   const design = draft.design;
   const hasWords = design ? design.layers.length > 0 : true;
+  function save() {
+    void run("正在保存…", async () => {
+      const revision = await unwrap(coverMaker.save(raw, saved.revision));
+      setSaved({ raw, revision });
+      return "草稿已保存";
+    });
+  }
+  const saveLabel = dirty ? "保存草稿" : saved.revision ? "草稿已保存" : "暂无更改";
+  const action = !photo ? "AI 选帧并设计" : hasWords ? "AI 重新设计" : "AI 设计";
   return (
-    <WorkspacePage
-      title="封面制作"
-      actions={
-        dirty ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!!busy}
-            onClick={() =>
-              run("保存中…", async () => {
-                const revision = await unwrap(coverMaker.save(raw, saved.revision));
-                setSaved({ raw, revision });
-                return "草稿已保存";
-              })
-            }
-          >
-            保存草稿
-          </Button>
-        ) : null
-      }
-      footer={
-        photo ? (
-          <div style={{ ...row, justifyContent: "flex-end" }}>
-            <Button variant="outline" disabled={!!busy} onClick={() => publish(true)}>
-              加入素材库
+    <section className="cm-studio" aria-label="封面制作" aria-busy={!!busy}>
+      <style>{styles}</style>
+      {photo && (
+        <div className="cm-toolbar" role="group" aria-label="封面工具">
+          <div className="cm-tools">
+            <Button
+              size="icon-md"
+              variant="ghost"
+              aria-label="撤销"
+              title="撤销"
+              onClick={undo}
+              disabled={!state.past.length || !!busy}
+            >
+              <Icon name="undo" />
             </Button>
-            <Button disabled={!!busy} onClick={() => publish(false)}>
-              导出 PNG
+            <Button
+              size="icon-md"
+              variant="ghost"
+              aria-label="重做"
+              title="重做"
+              onClick={redo}
+              disabled={!state.future.length || !!busy}
+            >
+              <Icon name="redo" />
             </Button>
-          </div>
-        ) : null
-      }
-    >
-      <div className="cm-studio">
-        <style>{styles}</style>
-        {photo ? (
-          <>
-            <div style={row}>
-              <Button size="sm" variant="outline" disabled={!!busy} onClick={takeFrame}>
-                换成当前帧
-              </Button>
-              <span style={dim}>
-                {w} × {h}
-              </span>
-              <span style={{ flex: 1 }} />
-              {(state.past.length > 0 || state.future.length > 0) && (
-                <>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={undo}
-                    disabled={!state.past.length || !!busy}
-                  >
-                    撤销
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={redo}
-                    disabled={!state.future.length || !!busy}
-                  >
-                    重做
-                  </Button>
-                </>
-              )}
-            </div>
-            <div className="cm-stage">
-              <div
-                style={{
-                  position: "relative",
-                  aspectRatio: w / h,
-                  width: "100%",
-                  maxWidth: "calc(100cqh * " + w / h + ")",
-                  touchAction: "none",
-                  pointerEvents: busy ? "none" : "auto",
-                }}
-              >
-                <Player
-                  model={model}
-                  editable
-                  onChange={(next) =>
-                    change(design ? { design: readDesign(next, design) } : { edit: readEdit(next) })
+            <Button
+              size="icon-md"
+              variant="ghost"
+              aria-label="保存草稿"
+              title={saveLabel}
+              data-dirty={dirty}
+              onClick={save}
+              disabled={!dirty || !!busy}
+            >
+              <Icon name="save" />
+            </Button>
+            <span className="cm-rule" />
+            <Button
+              size="compact"
+              variant="ghost"
+              title="换成当前帧"
+              aria-label="换成当前帧"
+              disabled={!!busy}
+              onClick={takeFrame}
+            >
+              <Icon name="frame" />
+              <span className="cm-label">换成当前帧</span>
+            </Button>
+            <span className="cm-size">
+              {w} × {h}
+            </span>
+            {design && hasWords && (
+              <label className="cm-depth" title="拖动标题与人物轮廓重叠，查看遮挡">
+                <Checkbox
+                  checked={design.depth}
+                  disabled={!!busy}
+                  onCheckedChange={(value) =>
+                    change({ design: togglePortrait(design, value === true) })
                   }
                 />
-              </div>
-            </div>
-            <div style={{ ...row, ...dim }}>
-              {hasWords ? "双击改字 · 拖动排版" : "写下想法，或直接让 AI 根据画面设计"}
-              <span style={{ flex: 1 }} />
-              {design && hasWords && (
-                <label style={{ ...row, cursor: "pointer" }}>
-                  <Checkbox
-                    checked={design.depth}
-                    disabled={!!busy}
-                    onCheckedChange={(checked) => {
-                      change({ design: togglePortrait(design, checked === true) });
-                      setMessage(
-                        checked ? "拖动标题与人物轮廓重叠，即可看到遮挡" : "标题已移到人物前方",
-                      );
-                    }}
-                  />
-                  标题置于人像后
-                </label>
-              )}
-            </div>
-          </>
+                标题置于人像后
+              </label>
+            )}
+          </div>
+          <div className="cm-tools">
+            <Button
+              size="compact"
+              variant="ghost"
+              aria-label="加入素材库"
+              title="加入素材库"
+              disabled={!!busy}
+              onClick={() => publish(true)}
+            >
+              <Icon name="library" />
+              <span className="cm-label">加入素材库</span>
+            </Button>
+            <Button
+              size="compact"
+              title="导出 PNG"
+              aria-label="导出 PNG"
+              disabled={!!busy}
+              onClick={() => publish(false)}
+            >
+              <Icon name="download" />
+              <span className="cm-label">导出 PNG</span>
+            </Button>
+          </div>
+        </div>
+      )}
+      <div className="cm-stage">
+        {photo ? (
+          <div
+            className="cm-art"
+            style={{
+              aspectRatio: w / h,
+              maxWidth: "calc(100cqh * " + w / h + ")",
+              pointerEvents: busy ? "none" : "auto",
+            }}
+          >
+            <Player
+              model={model}
+              editable={{ mode: "element" }}
+              onChange={(next) =>
+                change(design ? { design: readDesign(next, design) } : { edit: readEdit(next) })
+              }
+            />
+          </div>
         ) : (
           <div className="cm-empty">
-            <span style={dim}>让 AI 从时间线选帧，或指定播放头画面</span>
-            <Button disabled={!!busy} variant="outline" onClick={takeFrame}>
+            <strong>从时间线选一帧</strong>
+            <span>移动播放头指定画面，或让 AI 选帧并设计</span>
+            <Button variant="outline" size="sm" disabled={!!busy} onClick={takeFrame}>
+              <Icon name="frame" />
               取当前帧
             </Button>
           </div>
         )}
-        <div style={{ ...row, flexWrap: "nowrap" }}>
-          <Input
-            aria-label="设计要求"
-            placeholder="例如：只写「破局」，让人物挡住部分笔画"
-            value={direction}
-            maxLength={600}
-            disabled={!!busy}
-            onChange={(e) => setDirection(e.target.value)}
-          />
-          {busy && job.current ? (
-            <Button variant="outline" onClick={() => job.current?.abort()}>
-              停止
-            </Button>
-          ) : (
-            <Button
-              disabled={!!busy}
-              title="新建项目 AI 会话，读取所选画面并重新排版"
-              onClick={createDesign}
-            >
-              {!photo ? "AI 选帧并设计" : hasWords ? "AI 重新设计" : "AI 设计"}
-            </Button>
-          )}
-        </div>
-        <div role="status" style={{ ...dim, overflowWrap: "anywhere" }}>
-          {busy ||
-            message ||
-            (dirty
-              ? "有未保存的更改"
-              : hasWords && photo
-                ? ""
-                : "AI 设计会新建项目会话并读取候选画面")}
-        </div>
+        {(busy || message) && (
+          <div className="cm-note" role="status" data-error={failed}>
+            {busy || message}
+            {failed && !busy && (
+              <Button variant="ghost" size="dense" onClick={() => setMessage("")}>
+                关闭
+              </Button>
+            )}
+          </div>
+        )}
       </div>
-    </WorkspacePage>
+      <form
+        className="cm-prompt"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy && !preparing) createDesign();
+        }}
+      >
+        <input
+          type="file"
+          hidden
+          multiple
+          ref={picker}
+          accept={referenceTypes}
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            void attach(files);
+          }}
+        />
+        <Button
+          type="button"
+          size="icon-md"
+          variant="ghost"
+          aria-label="添加参考图"
+          title="添加参考图，也可以直接粘贴图片"
+          disabled={!!busy || preparing || references.length >= referenceLimit}
+          onClick={() => picker.current?.click()}
+        >
+          <Icon name="image" />
+        </Button>
+        {references.map((image, i) => (
+          <div className="cm-reference" key={image}>
+            <img src={image} alt={"参考图 " + (i + 1)} />
+            <button
+              type="button"
+              aria-label={"移除参考图 " + (i + 1)}
+              title="移除参考图"
+              disabled={!!busy}
+              onClick={() => setReferences((list) => list.filter((url) => url !== image))}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        ))}
+        <Input
+          aria-label="设计要求"
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files).filter((f) =>
+              f.type.startsWith("image/"),
+            );
+            if (!files.length) return;
+            e.preventDefault();
+            e.stopPropagation();
+            void attach(files);
+          }}
+          placeholder={
+            preparing
+              ? "正在处理参考图…"
+              : references.length
+                ? "想参考哪些细节？"
+                : "描述想要的封面，或粘贴参考图…"
+          }
+          value={direction}
+          maxLength={600}
+          disabled={!!busy}
+          onChange={(e) => setDirection(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
+          }}
+        />
+        {busy && job.current ? (
+          <Button type="button" size="compact" variant="ghost" onClick={() => job.current?.abort()}>
+            <Icon name="stop" />
+            停止
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            size="compact"
+            variant="ghost"
+            data-primary={!photo || !hasWords}
+            disabled={!!busy || preparing}
+            title="新建项目 AI 会话，读取候选画面和参考图并设计封面"
+          >
+            <Icon name="sparkle" />
+            {action}
+          </Button>
+        )}
+      </form>
+    </section>
   );
 }
 export function apply(ctx: PluginClientContext) {
