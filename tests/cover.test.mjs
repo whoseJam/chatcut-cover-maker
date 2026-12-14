@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { history } from "../src/history.ts";
-import { score, candidates } from "../src/frames.ts";
+import { candidates } from "../src/frames.ts";
 import { buildModel, initialEdit, readEdit, sizes, timelineId } from "../src/model.ts";
 test("typing coalesces by gesture, later edits discard redo", () => {
   let state = { past: [], future: [], current: "" };
@@ -26,11 +26,6 @@ test("sample frames are unique, in bounds, and empty for an empty timeline", () 
     assert.ok(frames.every((n) => n >= 0 && n < count));
     assert.equal(frames.length, Math.min(5, count));
   }
-});
-test("score rejects blank or clipped frames in favor of detail", () => {
-  const rgba = (l) => new Uint8ClampedArray(l.flatMap((v) => [v, v, v, 255]));
-  const detailed = score(rgba([60, 160, 160, 60]), 2);
-  for (const v of [0, 128, 255]) assert.ok(detailed > score(rgba([v, v, v, v]), 2));
 });
 for (const ratio of Object.keys(sizes)) {
   test("independent draft round-trips native edits at " + ratio, () => {

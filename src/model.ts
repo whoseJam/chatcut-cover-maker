@@ -1,20 +1,32 @@
+import type { Design, Layer } from "./design";
 import type { MemoryProjectModel as Model } from "@chatcut/plugin";
 export type { Model };
 export const sizes = { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080] } as const;
 export type Ratio = keyof typeof sizes;
 export const layouts = ["大字", "画报", "留白"] as const;
 export type Layout = (typeof layouts)[number];
-export const fields = { tag: "眉题", title: "主标题", subtitle: "副标题" };
-export type TextKey = keyof typeof fields;
-export type TextValues = Record<TextKey, string>;
+type TextValues = Record<"title" | "subtitle" | "tag", string>;
 export type Asset = Model["assets"][string];
 export type Photo = Extract<Asset, { type: "image" }>;
 type Timeline = Model["timelines"][string];
 export type Graphic = Extract<Timeline["items"][string], { type: "motion-graphic" }>;
 export type Edit = Pick<Graphic, "transform" | "attributeOverrides" | "propertyOverrides">;
-export type Draft = { background: Photo | null; ratio: Ratio; layout: Layout; edit: Edit };
+export type Draft = {
+  background: Photo | null;
+  ratio: Ratio;
+  layout?: Layout;
+  design?: Design;
+  edit?: Edit;
+};
 export type Base = Pick<Model, "projectId" | "schemaVersion" | "cacheDirectory">;
-export type Setup = { base: Base; source: string; draft: Draft; revision: string };
+export type Setup = {
+  base: Base;
+  source: string;
+  legacy: string;
+  projectName: string;
+  draft: Draft;
+  revision: string;
+};
 export const timelineId = "b90ef9c1-e738-4c71-a82b-72740b19a3a0";
 const itemId = "c843cd6d-a351-4664-9d0c-bb7396dcb1ec";
 const trackId = "042c6422-b1be-4af3-b79a-2c922818ae66";
@@ -38,7 +50,9 @@ export function readEdit(model: Model): Edit {
   };
 }
 export function buildModel(base: Base, source: string, draft: Draft): Model {
-  const { background, ratio, layout, edit } = draft;
+  const { background, ratio } = draft;
+  const layout = draft.layout ?? "";
+  const edit = draft.edit ?? initialEdit(ratio, { title: "", tag: "", subtitle: "" });
   const [width, height] = sizes[ratio];
   const { projectId } = base;
   const name = "封面";
@@ -95,18 +109,8 @@ export function buildModel(base: Base, source: string, draft: Draft): Model {
     compositionHeight: height,
     originalAspectRatio: width / height,
     smoothAudioCuts: false,
-    videoTracks: [
-      {
-        id: trackId,
-        name: "封面",
-        type: "video",
-        hidden: false,
-        locked: false,
-        muted: false,
-        items: [itemId],
-      },
-    ],
-    items: { [itemId]: graphic },
+    videoTracks: [],
+    items: {},
     audioTracks: [],
     audioEffects: [],
     audioTransitions: [],
@@ -117,13 +121,30 @@ export function buildModel(base: Base, source: string, draft: Draft): Model {
     captionSettings: null,
     relations: [],
   };
+  const track: Timeline["videoTracks"][number] = {
+    id: trackId,
+    name: "封面",
+    type: "video",
+    hidden: false,
+    locked: false,
+    muted: false,
+    items: [itemId],
+  };
+  const assets: Model["assets"] = background ? { [background.id]: background } : {};
+  if (!draft.design) {
+    assets[asset.id] = asset;
+    timeline.videoTracks.push(track);
+    timeline.items[itemId] = graphic;
+  } else if (background) {
+    composeLayers(timeline, assets, track, asset, graphic, draft.design, background);
+  }
   return {
     ...base,
     frameRate: 30,
     name,
     description: null,
     readOnly: false,
-    assets: { [assetId]: asset, ...(background ? { [background.id]: background } : {}) },
+    assets,
     folders: {},
     timelines: { [timelineId]: timeline },
     transcriptionAssets: [],
@@ -169,4 +190,209 @@ export function cleanFrameModel(project: Model): Model {
     captionSettings: { ...timeline.captionSettings, enabled: false },
   };
   return { ...project, timelines: { ...project.timelines, [id]: capture } };
+}
+
+function lettering(layer: Layer, w: number, h: number) {
+  // Reserve room for each explicit line, including tracking and CJK glyphs.
+  const lines = layer.text.split("\n");
+  const units = Math.max(
+    1,
+    ...lines.map((line) =>
+      Array.from(line).reduce((n, c) => n + (/[ -~]/.test(c) ? 0.71 : 1) + layer.tracking, 0),
+    ),
+  );
+  const fontSize = Math.max(
+    1,
+    Math.floor(
+      Math.min(
+        (Math.min(w, h) * layer.size) / 100,
+        (w * layer.width * 0.0099) / units,
+        ((100 - layer.y) * h) / 125 / lines.length,
+      ),
+    ),
+  );
+  const family = {
+    sans: "PingFang SC, Microsoft YaHei, sans-serif",
+    serif: "Songti SC, SimSun, serif",
+    mono: "Menlo, Consolas, monospace",
+  };
+  return {
+    width: Math.round((w * layer.width) / 100),
+    fontFamily: family[layer.font],
+    fontSize,
+    fontWeight: layer.weight,
+    color: layer.color,
+    backgroundColor: layer.fill,
+    textAlign: layer.align,
+    letterSpacing: layer.tracking * fontSize,
+    textShadow: layer.shadow
+      ? "0 2px " + Math.round(fontSize * 0.12) + "px rgba(0,0,0,.65)"
+      : "none",
+  };
+}
+
+const uid = (n: number) => "40ba8c61-ec31-412c-a0b0-" + String(n).padStart(12, "0");
+export function readDesign(model: Model, design: Design): Design {
+  const items = model.timelines[timelineId].items;
+  return {
+    ...design,
+    edits: design.layers.map((_, i) => {
+      const item = items[uid(i)];
+      if (item?.type !== "motion-graphic") throw Error("文字图层已失效");
+      return {
+        transform: item.transform,
+        attributeOverrides: item.attributeOverrides,
+        propertyOverrides: { title: String(item.propertyOverrides?.title ?? "") },
+      };
+    }),
+  };
+}
+
+function composeLayers(
+  tl: Timeline,
+  assets: Model["assets"],
+  track: Timeline["videoTracks"][number],
+  asset: Extract<Asset, { type: "motion-graphic" }>,
+  graphic: Graphic,
+  design: Design,
+  background: Photo,
+) {
+  const { compositionWidth: w, compositionHeight: h } = tl;
+  const scale = Math.max(w / background.width, h / background.height);
+  const width = Math.round(background.width * scale),
+    height = Math.round(background.height * scale);
+  const {
+    startFrame,
+    durationFrames,
+    fadeInDurationFrames,
+    fadeOutDurationFrames,
+    composite,
+    crop,
+  } = graphic;
+  const image = {
+    type: "image" as const,
+    assetId: background.id,
+    keepAspectRatio: true,
+    startFrame,
+    durationFrames,
+    fadeInDurationFrames,
+    fadeOutDurationFrames,
+    composite,
+    crop,
+    transform: {
+      enabled: true,
+      width,
+      height,
+      left: (w - width) / 2,
+      top: (h - height) / 2,
+      rotation: 0,
+    },
+  };
+
+  function add(item: Timeline["items"][string], name: string) {
+    tl.items[item.id] = item;
+    tl.videoTracks.push({
+      ...track,
+      id: uid(100 + tl.videoTracks.length),
+      locked: item.type === "image",
+      items: [item.id],
+      name,
+    });
+  }
+  add({ ...image, id: uid(10) }, "底图");
+  const draw = (layer: Layer, i: number) => {
+    const edit = design.edits[i];
+    const title = String(edit?.propertyOverrides?.title ?? layer.text);
+    const style = lettering({ ...layer, text: title }, w, h);
+    const id = uid(20 + i);
+    const props = { title, style: JSON.stringify(style) };
+    const height = Math.min(h, Math.ceil(style.fontSize * 1.25 * title.split("\n").length));
+    assets[id] = {
+      ...asset,
+      id,
+      width: style.width,
+      height,
+      properties: Object.entries(props).map(([key, defaultValue]) => ({
+        key,
+        label: key,
+        type: "text",
+        defaultValue,
+      })),
+    };
+    add(
+      {
+        ...graphic,
+        id: uid(i),
+        assetId: id,
+        transform: edit?.transform ?? {
+          enabled: true,
+          width: style.width,
+          height,
+          left: Math.round((layer.x * w) / 100),
+          top: Math.round((layer.y * h) / 100),
+          rotation: layer.angle,
+        },
+        attributeOverrides: edit?.attributeOverrides ?? null,
+        propertyOverrides: props,
+      },
+      props.title,
+    );
+  };
+  design.layers.forEach((l, i) => {
+    if (l.behind) draw(l, i);
+  });
+  if (design.depth && design.layers.some((l) => l.behind)) {
+    // Flux resolves a portrait mask on the image to its native portrait-matte capability.
+    add(
+      {
+        ...image,
+        id: uid(11),
+        mask: {
+          enabled: true,
+          mode: "set",
+          transparency: 0,
+          alphaProcessing: "none",
+          paintCorrections: [],
+          masks: [
+            {
+              id: uid(12),
+              enabled: true,
+              kind: "portrait",
+              operation: "union",
+              invert: false,
+              startFrame,
+              durationFrames,
+              parameters: { feather: 0, matteOffset: 0 },
+            },
+          ],
+          stroke: {
+            style: "none",
+            color: "#ffffff",
+            width: 4,
+            placement: 4,
+            dashLength: 12,
+            dashGap: 8,
+            dashOffset: 0,
+          },
+        },
+      },
+      "人像",
+    );
+  }
+  design.layers.forEach((l, i) => {
+    if (!l.behind) draw(l, i);
+  });
+}
+
+export function togglePortrait(design: Design, depth: boolean): Design {
+  if (!depth || design.layers.some((layer) => layer.behind)) return { ...design, depth };
+  const largest = design.layers.reduce(
+    (best, layer, i) => (layer.size > design.layers[best].size ? i : best),
+    0,
+  );
+  return {
+    ...design,
+    depth,
+    layers: design.layers.map((l, i) => ({ ...l, behind: i === largest })),
+  };
 }

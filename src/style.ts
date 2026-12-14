@@ -1,10 +1,9 @@
 import type React from "react";
-export const styles = ` .cm-grid,.cm-stack {display:grid; gap:12px; align-content:start; min-width:0}
-.cm-grid button[aria-pressed=true]{background:var(--surface-default);box-shadow:inset 0 0 0 1px var(--border)}
-@container (min-width: 620px) {
-.cm-grid{grid-template-columns:minmax(0,1fr) minmax(265px,34%);gap:20px}
-.cm-grid > .cm-stack + .cm-stack{border-left:1px solid var(--divider);padding-left:16px}
-}
+export const styles = `
+.cm-studio {display:flex;flex-direction:column;gap:12px;flex:1;min-height:340px;min-width:0}
+.cm-stage,.cm-empty {display:grid;place-items:center;overflow:hidden;flex:1;background:var(--surface-base);border-radius:6px;border:1px solid var(--divider)}
+.cm-stage {container-type:size;grid-template-columns:minmax(0,1fr);min-height:180px}
+.cm-empty {align-content:center;gap:16px}
 `;
 export const row: React.CSSProperties = {
   display: "flex",
