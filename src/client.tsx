@@ -11,6 +11,9 @@ import { styles } from "./style";
 import { Button } from "@chatcut/ui/button";
 import {
   buildModel,
+  coverText,
+  reframe,
+  type Ratio,
   togglePortrait,
   readDesign,
   readEdit,
@@ -190,17 +193,17 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
         controller.signal.throwIfAborted();
         const reply = await designWithAgent(
           services.sessions,
-          brief(photos, ratio, setup.projectName, direction, styleReferences),
+          brief(photos, ratio, setup.projectName, direction, styleReferences, coverText(draft)),
           controller.signal,
         );
         controller.signal.throwIfAborted();
-        const { choice, ...design }: Design & { choice: number } = JSON.parse(
+        const { choice, ratio: nextRatio, ...design }: Design & { choice: number; ratio: Ratio } = JSON.parse(
           await unwrap(coverMaker.design(reply)),
         );
         controller.signal.throwIfAborted();
         const background = photos[choice - 1];
         if (!background) throw Error("AI 选择的画面不存在，请重新设计");
-        change({ design, background, edit: undefined, layout: undefined });
+        change({ ratio: nextRatio, design, background, edit: undefined, layout: undefined });
         return "已生成 " + design.layers.length + " 个文字图层，可直接双击编辑";
       } finally {
         job.current = null;
@@ -285,7 +288,19 @@ function Editor({ services, setup }: { services: Services; setup: Setup }) {
           </div>
           <div className="cm-info">
             <span className="cm-size">
-              {ratio}<span className="cm-rule" />{w} × {h}
+              <select
+                aria-label="封面画幅"
+                title="切换封面画幅"
+                value={ratio}
+                disabled={!!busy}
+                onChange={(event) => change(reframe(draft, event.currentTarget.value as Ratio))}
+              >
+                {Object.keys(sizes).map((value) => (
+                  <option key={value} value={value}>{value}</option>
+                ))}
+              </select>
+              <span className="cm-rule" />
+              <span className="cm-dimensions">{w} × {h}</span>
             </span>
             {design && hasWords && (
               <label className="cm-depth" title="拖动标题与人物轮廓重叠，查看遮挡">

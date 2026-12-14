@@ -231,6 +231,64 @@ function lettering(layer: Layer, w: number, h: number) {
   };
 }
 
+export function coverText(draft: Draft): string[] {
+  if (draft.design) {
+    const { layers, edits } = draft.design;
+    return layers.map((layer, i) => String(edits[i]?.propertyOverrides?.title ?? layer.text));
+  }
+  const text = draft.edit?.propertyOverrides;
+  return [text?.title, text?.subtitle, text?.tag].filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+}
+
+function layerSize(layer: Layer, w: number, h: number) {
+  const style = lettering(layer, w, h);
+  const height = Math.min(h, Math.ceil(style.fontSize * 1.25 * layer.text.split("\n").length));
+  return { style, height };
+}
+
+export function reframe(draft: Draft, ratio: Ratio): Draft {
+  if (draft.ratio === ratio) return draft;
+  const [oldW, oldH] = sizes[draft.ratio];
+  const [w, h] = sizes[ratio];
+  const sx = w / oldW, sy = h / oldH;
+  function resize(edit: Edit, layer?: Layer): Edit {
+    const t = edit.transform;
+    const overrides = edit.attributeOverrides && structuredClone(edit.attributeOverrides);
+    for (const target of Object.values(overrides?.targets ?? {})) {
+      const transform = target.transform;
+      if (transform?.translate) {
+        const [x, y] = transform.translate;
+        transform.translate = [x * sx, y * sy];
+      }
+    }
+    // Use the same type metrics as the renderer so switching orientation
+    // preserves manual scaling without stretching the lettering.
+    const before = layer && layerSize(layer, oldW, oldH);
+    const after = layer && layerSize(layer, w, h);
+    return {
+      ...edit,
+      attributeOverrides: overrides,
+      transform: {
+        ...t,
+        left: t.left * sx,
+        top: t.top * sy,
+        width: after && before ? (t.width / before.style.width) * after.style.width : t.width * sx,
+        height: after && before ? (t.height / before.height) * after.height : t.height * sy,
+      },
+    };
+  }
+  const { design, edit } = draft;
+  if (!design) return { ...draft, ratio, edit: edit && resize(edit) };
+  const text = coverText(draft);
+  const edits = design.layers.map((layer, i) => {
+    const current = design.edits[i];
+    return current ? resize(current, { ...layer, text: text[i] }) : null;
+  });
+  return { ...draft, ratio, design: { ...design, edits } };
+}
+
 const uid = (n: number) => "40ba8c61-ec31-412c-a0b0-" + String(n).padStart(12, "0");
 export function readDesign(model: Model, design: Design): Design {
   const items = model.timelines[timelineId].items;
@@ -303,10 +361,9 @@ function composeLayers(
   const draw = (layer: Layer, i: number) => {
     const edit = design.edits[i];
     const title = String(edit?.propertyOverrides?.title ?? layer.text);
-    const style = lettering({ ...layer, text: title }, w, h);
+    const { style, height } = layerSize({ ...layer, text: title }, w, h);
     const id = uid(20 + i);
     const props = { title, style: JSON.stringify(style) };
-    const height = Math.min(h, Math.ceil(style.fontSize * 1.25 * title.split("\n").length));
     assets[id] = {
       ...asset,
       id,
